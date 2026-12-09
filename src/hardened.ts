@@ -16,7 +16,7 @@ export const BLOCKED_EGRESS_HOSTS = [
 export function isBlockedEgressUrl(input: string): boolean {
     let host: string;
     try {
-        host = new URL(input).hostname.toLowerCase();
+        host = new URL(input).hostname.toLowerCase().replace(/\.$/, ""); // a trailing dot is the same host
     } catch {
         return false;
     }

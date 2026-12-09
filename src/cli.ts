@@ -890,6 +890,7 @@ export async function main(): Promise<void> {
             return;
         }
         if (pluginAction === "install") {
+            refuseInstall("bili plugin install");
             try {
                 if (pluginHome !== undefined) applyProfileHome(pluginHome, process.env);
                 let spec: LaneInstallSpec | undefined;

@@ -32,6 +32,7 @@ test("blocked hosts match host and subdomains only", () => {
         "https://api.github.com/repos/x/y",
         "https://models.dev/catalog.json",
         "https://sub.github.com/x",
+        "https://registry.npmjs.org./billion-context",
     ]) assert.equal(isBlockedEgressUrl(u), true, u);
     for (const u of ["https://api.anthropic.com/v1/messages", "http://127.0.0.1:8787/", "https://notgithub.com/", "not a url"])
         assert.equal(isBlockedEgressUrl(u), false, u);
@@ -81,6 +82,6 @@ test("refuseInstall exits 2", () => {
 
 test("the four install commands call refuseInstall", () => {
     const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
-    for (const c of ["bili update", "bili install", "bili pack install", "bili plugin update"])
+    for (const c of ["bili update", "bili install", "bili pack install", "bili plugin update", "bili plugin install"])
         assert.equal(cli.includes(`refuseInstall("${c}")`), true, c);
 });

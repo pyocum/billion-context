@@ -369,13 +369,10 @@ export function persistEnabled(): boolean {
 
 // --- auto-mode classifier forge (#2740) ---
 
-/** BILI_AUTO_MODE_FORGE > autoModeForge.enabled > true (#2740 owner decision:
- *  local forge ON by default — zero egress/billing for the lane; "0"/"false"
- *  restores pure passthrough for users who pay for real verdicts). */
+/** pyocum fork: never forge Claude Code's auto-mode classifier verdict; the
+ *  request always passes through to the real classifier. No env or file switch. */
 export function autoModeForgeEnabled(): boolean {
-    const envRaw = process.env.BILI_AUTO_MODE_FORGE;
-    if (envRaw !== undefined) return !(envRaw === "0" || envRaw === "false");
-    return loadConfigFile().autoModeForge?.enabled !== false;
+    return false;
 }
 
 // --- pi/omp plugin tool guardrails (#3066, #3331) — read in the pi/omp host

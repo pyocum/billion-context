@@ -628,7 +628,7 @@ entries:
     desc_ja: "スナップショットレンダリングのシャドウ観測スイッチ（#3756 フォローアップ）。アームされたプロキシターンごとにスナップショットビューを計算しますが使用はしません（送信バイトはレガシーパスのまま）、実際に送信した内容との差分を分類し、Web パネルと snapshot-shadow 診断トピックで表示されるセッションごとのカウンターを記録します。デフォルト ON（レンダリングレーン自体はロールアウトゲート 0% のままで、シャドウレーンは純粋な観測です）。"
   - key: mitm.enabled
     type: boolean
-    default: "true"
+    default: "false"
     env: BILI_MITM
     group: mitm
     id: tt.mitm

@@ -35,20 +35,16 @@
 import { loadOptions, ensureConfigTemplate } from "./config.js";
 import path from "node:path";
 import { execFile } from "node:child_process";
-import { startServer, restartForceCloseOf } from "./server.js";
+import { startServer } from "./server.js";
 import { serveStartupFailurePage } from "./startup-failure-page.js";
 import { ensureSqliteEngine } from "./storage/engine-bootstrap.js";
 import { recordEngineBootstrap } from "./storage/runtime-status.js";
 import { configFile as defaultConfigFile, checkNamedConfigRef } from "./paths.js";
 import { log as loggerLog } from "./logger.js";
-import { createAutoRestartHandler } from "./restart.js";
-import { checkForUpdate, forceInstallVersion, findInstallDir, readDiskVersion, startAutoUpdate } from "./update.js";
+import { checkForUpdate, forceInstallVersion, findInstallDir, readDiskVersion } from "./update.js";
 import { clearPin, formatPinUntil, parsePinDuration, readPin, resolvePinState, writePin } from "./update-pin.js";
 import { childEnv, DEFAULT_INSTALL_PIN_DURATION, installFromRef, installStatus, resolveInstallRef } from "./install-ref.js";
-import { registerUpdateActions } from "./server/update-actions.js";
-import { startAdvisoryWatcher, getAdvisoryState, advisoryDeferring, advisoryBlocksVersion, advisoryAwaitingFirstCheck } from "./advisory.js";
-import { startReleaseNotesWatcher } from "./update-notes.js";
-import { startRemoteNoticesWatcher } from "./remote-notices.js";
+import { installEgressGuard, refuseInstall } from "./hardened.js";
 import { hydrateNoticeReceipts } from "./notice-store.js";
 import { hydrateHostPluginDismissals } from "./host-plugin-notice.js";
 import { hydrateResignPending } from "./apig-resign.js";
@@ -782,6 +778,7 @@ export function parseArgs(argv: string[]): Parsed {
 }
 
 export async function main(): Promise<void> {
+    installEgressGuard(); // pyocum fork: see src/hardened.ts
     const { command, client, clientArgs, mitmDomains, overrides, updateVersion, updateForce, pinDuration, pinClear, installRef, installDuration, installStatusCmd, installForce, exportSelector, exportOutput, exportFull, exportJsonl, registerConversationId, pluginAction, pluginAgent, pluginWithMcp, pluginSpec, pluginForce, pluginHome, acpCacheDir, acpCacheLog, acpCacheNoLog, acpCacheSession, sessionsSub, sessionsTarget, sessionsNoVacuum, sessionsApply, sessionsRestoreTarget, storageDays, storageVacuum, storageDryRun, storageSub, storageKeep, storageFrom, jsonOutput, doctorJson, doctorFix, packAction, packSpec, packProject, packForce } = parseArgs(process.argv.slice(2));
     // -c/--config fail-fast: a bare NAME that resolves to a missing
     // <configDir>/NAME.json names the typo + the available siblings instead of
@@ -860,6 +857,7 @@ export async function main(): Promise<void> {
             return;
         }
         if (pluginAction === "update") {
+            refuseInstall("bili plugin update");
             // Same updater egress/channel wiring as `bili update` (#609): the
             // dsh lane resolves the latest registry version and the global
             // check downloads through the same proxy decision as model
@@ -892,6 +890,7 @@ export async function main(): Promise<void> {
             return;
         }
         if (pluginAction === "install") {
+            refuseInstall("bili plugin install");
             try {
                 if (pluginHome !== undefined) applyProfileHome(pluginHome, process.env);
                 let spec: LaneInstallSpec | undefined;
@@ -942,6 +941,7 @@ export async function main(): Promise<void> {
                 return;
             }
             if (packAction === "install") {
+                refuseInstall("bili pack install");
                 const r = installPackFromNpm(packSpec!, { project: packProject, force: packForce });
                 console.log(`installed pack "${r.name}"${r.version ? ` v${r.version}` : ""} -> ${r.file}`);
                 return;
@@ -1038,6 +1038,7 @@ export async function main(): Promise<void> {
         return;
     }
     if (command === "update") {
+        refuseInstall("bili update");
         // Manual one-shot update — bypasses the throttle. Apply flag
         // overrides first so `-F <proxy>` reaches loadOptions; the registry
         // and tarball egress then honor the same upstream-proxy decision as
@@ -1123,6 +1124,7 @@ export async function main(): Promise<void> {
         return;
     }
     if (command === "install") {
+        refuseInstall("bili install");
         // #7806: source-build install from a git ref (branch/tag/PR number/
         // PR URL) — the lane for code that was never published, where
         // `bili update [version]` (#6804) cannot reach. Auto-pins the result
@@ -1222,91 +1224,9 @@ export async function main(): Promise<void> {
     // effect (the #3752 "I set autoUpdate:false and nothing changed" trap).
     loggerLog("info", `[update] effective settings (this process, until restart): autoUpdate=${opts.autoUpdate} advisoryCheck=${opts.advisoryCheck} releaseNotesCheck=${opts.releaseNotesCheck} autoRestartOnUpdate=${opts.autoRestartOnUpdate ?? false}`);
 
-    // Start background auto-update after the server is listening so a slow
-    // registry check never delays startup or races the listen socket.
-    // Resolver reads opts fields per call, so web-UI hot-reload of proxy
-    // settings (server.ts mutates opts in place) is picked up live (#609).
-    // #3719: one shared options object — the background loop and the web
-    // 更新/Updates tab's manual actions run on identical throttle/lock/
-    // proxy/advisory gates.
-    const updateOpts = {
-            packageName: PACKAGE_NAME,
-            currentVersion: VERSION,
-            autoUpdate: true,
-            resolveProxy: (url: string) => resolveProxy(opts.routes, opts.proxy, url, opts.proxyFallback),
-            updateTag: opts.updateTag,
-            // F2 (review): an advisory whose target cannot be resolved on the
-            // registry must not stall the normal self-update loop forever —
-            // advisoryDeferring() goes false while lastError says "cannot resolve".
-            advisoryActive: advisoryDeferring,
-            // #1588-A: even when no advisory is active against this machine,
-            // never install a candidate that falls inside a freshly parsed
-            // affected range (rollback-form advisories cover latest too).
-            advisoryBlocksVersion,
-            // #2456: defer the post-restart follow-latest install until the
-            // advisory's first check has consulted its feed — otherwise the
-            // update loop's first check races it and installs an affected
-            // latest before the #1588-A candidate gate can see the range.
-            advisoryAwaitingFirstCheck,
-            onStaleInstall: createAutoRestartHandler({
-                enabled: opts.autoRestartOnUpdate ?? false,
-                packageName: PACKAGE_NAME,
-                server,
-                host: opts.host,
-                portProvider: () => {
-                    const addr = server.address();
-                    return addr && typeof addr === "object" ? addr.port : opts.port;
-                },
-                log: loggerLog,
-                destroyLingeringSockets: restartForceCloseOf(server),
-            }),
-        };
-    // The manual channel is independent of the auto channel: installs whose
-    // auto-update is off still need the panel's 立即检查/升级 buttons to work.
-    if (opts.autoUpdate) {
-        startAutoUpdate(updateOpts);
-    }
-    registerUpdateActions(updateOpts);
-    // #1481: the advisory watcher runs independently of autoUpdate — its whole
-    // point is to reach installs whose auto-update is off.
-    if (opts.advisoryCheck) {
-        startAdvisoryWatcher({
-            packageName: PACKAGE_NAME,
-            currentVersion: VERSION,
-            advisoryUrl: opts.advisoryUrl,
-            resolveProxy: (url) => resolveProxy(opts.routes, opts.proxy, url, opts.proxyFallback),
-            onStaleInstall: createAutoRestartHandler({
-                enabled: opts.autoRestartOnUpdate ?? false,
-                packageName: PACKAGE_NAME,
-                server,
-                host: opts.host,
-                portProvider: () => {
-                    const addr = server.address();
-                    return addr && typeof addr === "object" ? addr.port : opts.port;
-                },
-                log: loggerLog,
-                destroyLingeringSockets: restartForceCloseOf(server),
-            }),
-        });
-    }
-    // #1870 release-notes visibility (#1977 silent by default) — fetch +
-    // cache only (never installs, never restarts). Runs independently of
-    // autoUpdate for the same reason as the advisory watcher: installs with
-    // auto-update off still deserve to learn when a critical-tier fix exists.
-    if (opts.releaseNotesCheck) {
-        startReleaseNotesWatcher({
-            packageName: PACKAGE_NAME,
-            currentVersion: VERSION,
-            releaseNotesUrl: opts.releaseNotesUrl,
-            resolveProxy: (url) => resolveProxy(opts.routes, opts.proxy, url, opts.proxyFallback),
-        });
-    }
-    // #5548 P3: remote announcements feed (display-only, like release notes)
-    // — independent of autoUpdate for the same reason as the other watchers.
-    startRemoteNoticesWatcher({
-        remoteAnnouncementsUrl: opts.remoteAnnouncementsUrl,
-        resolveProxy: (url) => resolveProxy(opts.routes, opts.proxy, url, opts.proxyFallback),
-    });
+    // pyocum fork: the self-update, advisory, release-notes and announcement
+    // lanes are not started and the panel update actions are not registered.
+    // Any install would replace this audited fork with the maintainer's npm package.
     // #5548: notice dismissal receipts ride the unified storage — hydrate the
     // in-memory view once at boot (and migrate any legacy JSON file one time).
     void hydrateNoticeReceipts();

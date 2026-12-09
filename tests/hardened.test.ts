@@ -5,7 +5,8 @@ import http from "node:http";
 import { readFileSync } from "node:fs";
 import { loadOptions } from "../src/config.ts";
 import { autoModeForgeEnabled } from "../src/knobs.ts";
-import { installEgressGuard, isBlockedEgressUrl } from "../src/hardened.ts";
+import { installEgressGuard, isBlockedEgressUrl, refuseInstall } from "../src/hardened.ts";
+import { fetchWithTimeout } from "../src/fetch-util.ts";
 
 test("update, advisory, release-notes and MITM default off", () => {
     const o = loadOptions({});
@@ -57,4 +58,29 @@ test("the CLI no longer starts any update, advisory, notice lane or panel instal
     for (const name of ["startAutoUpdate(", "startAdvisoryWatcher(", "startReleaseNotesWatcher(", "startRemoteNoticesWatcher(", "registerUpdateActions("])
         assert.equal(cli.includes(name), false, name);
     assert.equal(cli.includes("installEgressGuard();"), true);
+});
+
+test("fetchWithTimeout refuses blocked hosts without installing the global guard", async () => {
+    await assert.rejects(fetchWithTimeout("https://registry.npmmirror.com/billion-context", { method: "GET" }), /egress blocked/);
+});
+
+test("refuseInstall exits 2", () => {
+    const realExit = process.exit;
+    const realErr = console.error;
+    let code: number | undefined;
+    process.exit = ((c?: number) => { code = c; throw new Error("exit"); }) as typeof process.exit;
+    console.error = () => {};
+    try {
+        assert.throws(() => refuseInstall("bili update"), /exit/);
+    } finally {
+        process.exit = realExit;
+        console.error = realErr;
+    }
+    assert.equal(code, 2);
+});
+
+test("the four install commands call refuseInstall", () => {
+    const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+    for (const c of ["bili update", "bili install", "bili pack install", "bili plugin update"])
+        assert.equal(cli.includes(`refuseInstall("${c}")`), true, c);
 });

@@ -44,7 +44,7 @@ import { log as loggerLog } from "./logger.js";
 import { checkForUpdate, forceInstallVersion, findInstallDir, readDiskVersion } from "./update.js";
 import { clearPin, formatPinUntil, parsePinDuration, readPin, resolvePinState, writePin } from "./update-pin.js";
 import { childEnv, DEFAULT_INSTALL_PIN_DURATION, installFromRef, installStatus, resolveInstallRef } from "./install-ref.js";
-import { installEgressGuard } from "./hardened.js";
+import { installEgressGuard, refuseInstall } from "./hardened.js";
 import { hydrateNoticeReceipts } from "./notice-store.js";
 import { hydrateHostPluginDismissals } from "./host-plugin-notice.js";
 import { hydrateResignPending } from "./apig-resign.js";
@@ -857,6 +857,7 @@ export async function main(): Promise<void> {
             return;
         }
         if (pluginAction === "update") {
+            refuseInstall("bili plugin update");
             // Same updater egress/channel wiring as `bili update` (#609): the
             // dsh lane resolves the latest registry version and the global
             // check downloads through the same proxy decision as model
@@ -939,6 +940,7 @@ export async function main(): Promise<void> {
                 return;
             }
             if (packAction === "install") {
+                refuseInstall("bili pack install");
                 const r = installPackFromNpm(packSpec!, { project: packProject, force: packForce });
                 console.log(`installed pack "${r.name}"${r.version ? ` v${r.version}` : ""} -> ${r.file}`);
                 return;
@@ -1035,6 +1037,7 @@ export async function main(): Promise<void> {
         return;
     }
     if (command === "update") {
+        refuseInstall("bili update");
         // Manual one-shot update — bypasses the throttle. Apply flag
         // overrides first so `-F <proxy>` reaches loadOptions; the registry
         // and tarball egress then honor the same upstream-proxy decision as
@@ -1120,6 +1123,7 @@ export async function main(): Promise<void> {
         return;
     }
     if (command === "install") {
+        refuseInstall("bili install");
         // #7806: source-build install from a git ref (branch/tag/PR number/
         // PR URL) — the lane for code that was never published, where
         // `bili update [version]` (#6804) cannot reach. Auto-pins the result

@@ -23,6 +23,10 @@ export function isBlockedEgressUrl(input: string): boolean {
     return BLOCKED_EGRESS_HOSTS.some((h) => host === h || host.endsWith("." + h));
 }
 
+export function assertEgressAllowed(url: string): void {
+    if (isBlockedEgressUrl(url)) throw new Error(`egress blocked by the hardened fork: ${new URL(url).hostname}`);
+}
+
 let installed = false;
 
 /** Wrap globalThis.fetch once so every fetch( call in this process refuses the blocked hosts. */
@@ -32,9 +36,17 @@ export function installEgressGuard(): void {
     const real = globalThis.fetch;
     globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (isBlockedEgressUrl(url)) {
-            return Promise.reject(new Error(`egress blocked by the hardened fork: ${new URL(url).hostname}`));
+        try {
+            assertEgressAllowed(url);
+        } catch (e) {
+            return Promise.reject(e);
         }
         return real(input, init);
     }) as typeof fetch;
+}
+
+/** Commands that download and install the maintainer's package or git ref over this audited fork. */
+export function refuseInstall(command: string): void {
+    console.error(`${command}: disabled in the hardened pyocum fork (it would replace this build with the maintainer's). Update by merging a reviewed change into the fork.`);
+    process.exit(2);
 }

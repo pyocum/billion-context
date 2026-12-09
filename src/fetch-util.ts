@@ -11,6 +11,7 @@ import {
     maxShrinkPerCompress as knobMaxShrinkPerCompress,
 } from "./knobs.js";
 import { log } from "./logger.js";
+import { assertEgressAllowed } from "./hardened.js";
 
 /** HTTP robustness helpers for the proxy.
 
@@ -229,6 +230,7 @@ export async function fetchWithTimeout(
     // upgrade) must not recurse back into the intercepted WebSocket transport.
     forceDirect?: boolean,
 ): Promise<{ response: Response; clearTimer: () => void; stopIdleTimer: () => void }> {
+    assertEgressAllowed(url); // pyocum fork: covers the inline/plugin lanes the CLI guard does not
     checkOutboundBody(opts.body);
     const effective = timeoutMs ?? upstreamTimeoutMs();
     // #5904: two-phase watchdog. Phase 1 (request sent → first response byte)

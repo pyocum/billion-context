@@ -1354,7 +1354,7 @@ function mitmTwinCovers(routes: ProviderRoutes, target: URL): boolean {
  *  which carries the same scheme-mismatch hint. */
 function warnInertMitmLaneKeys(routes: ProviderRoutes, env: NodeJS.ProcessEnv): void {
     const fileConfig = loadConfigFile();
-    const mitmEnabled = (env.BILI_MITM ?? (fileConfig.mitm?.enabled === false ? "0" : "1")) !== "0";
+    const mitmEnabled = (env.BILI_MITM ?? (fileConfig.mitm?.enabled === true ? "1" : "0")) !== "0";
     if (!mitmEnabled) return;
     const whitelist = [...DEFAULT_MITM_DOMAINS, ...resolveMitmDomains(env)];
     for (const key of Object.keys(routes)) {
@@ -1906,23 +1906,23 @@ export function loadOptions(env: NodeJS.ProcessEnv = process.env): ProxyOptions 
         dumpSse: env.ACP_DUMP_SSE || fileConfig.dumpSse || undefined,
         passthrough: passthrough.enabled,
         passthroughSource: passthrough.source,
-        autoUpdate: (env.ACP_AUTO_UPDATE ?? (fileConfig.autoUpdate === false ? "0" : "1")) !== "0",
+        autoUpdate: (env.ACP_AUTO_UPDATE ?? (fileConfig.autoUpdate === true ? "1" : "0")) !== "0",
         // Default OFF: unlike autoUpdate, self-restart touches process
         // liveness, so it requires an explicit opt-in (#811).
         autoRestartOnUpdate: (env.ACP_AUTO_RESTART_ON_UPDATE ?? (fileConfig.autoRestartOnUpdate === true ? "1" : "0")) !== "0",
         updateTag: (env.ACP_UPDATE_TAG ?? fileConfig.updateTag ?? "latest").trim() || "latest",
         // Default ON: unlike autoRestartOnUpdate, this never touches process
         // liveness — it only installs files and warns (#1481).
-        advisoryCheck: (env.BILI_ADVISORY_CHECK ?? (fileConfig.advisoryCheck === false ? "0" : "1")) !== "0",
+        advisoryCheck: (env.BILI_ADVISORY_CHECK ?? (fileConfig.advisoryCheck === true ? "1" : "0")) !== "0",
         // Default ON: same reasoning as advisoryCheck — pure visibility (fetch
         // + cache; never installs, never restarts) (#1870).
-        releaseNotesCheck: (env.BILI_RELEASE_NOTES_CHECK ?? (fileConfig.releaseNotesCheck === false ? "0" : "1")) !== "0",
+        releaseNotesCheck: (env.BILI_RELEASE_NOTES_CHECK ?? (fileConfig.releaseNotesCheck === true ? "1" : "0")) !== "0",
         advisoryUrl: env.BILI_ADVISORY_URL || fileConfig.advisoryUrl || undefined,
         releaseNotesUrl: env.BILI_RELEASE_NOTES_URL || fileConfig.releaseNotesUrl || undefined,
         remoteAnnouncementsUrl: env.BILI_ANNOUNCEMENTS_URL || fileConfig.remoteAnnouncementsUrl || undefined,
         logFile: env.ACP_LOG_FILE !== undefined ? (env.ACP_LOG_FILE || undefined) : fileConfig.logFile,
         mitm: {
-            enabled: (env.BILI_MITM ?? (fileConfig.mitm?.enabled === false ? "0" : "1")) !== "0",
+            enabled: (env.BILI_MITM ?? (fileConfig.mitm?.enabled === true ? "1" : "0")) !== "0",
             domains: dedupeDomains([
                 ...(fileConfig.mitm?.domains ?? []),
                 ...splitCsv(env.BILI_MITM_DOMAINS),
@@ -1968,7 +1968,7 @@ export function resolveMitmDomains(env: NodeJS.ProcessEnv): string[] {
  *  (#3436/#3540/#3551). */
 export function resolveRecordedMitmDomains(passed: readonly string[] | undefined, env: NodeJS.ProcessEnv = process.env): string[] {
     const fileConfig = loadConfigFile();
-    const enabled = (env.BILI_MITM ?? (fileConfig.mitm?.enabled === false ? "0" : "1")) !== "0";
+    const enabled = (env.BILI_MITM ?? (fileConfig.mitm?.enabled === true ? "1" : "0")) !== "0";
     if (!enabled) return [];
     const effective = passed && passed.length > 0 ? passed.join(",") : env.BILI_MITM_DOMAINS;
     return dedupeDomains([
